@@ -41,10 +41,11 @@ target_link_options(test PRIVATE
         -Wl,--subsystem,console:4.0
         -Wl,--major-os-version,4 -Wl,--minor-os-version,0)
 
-# P5 guard (see cmake/check-p5.cmake), run on the unstripped image so function names are
+# P5 / Win95 guard (see cmake/check-p5.cmake: P6-only instructions, pseudo-relocations, imports), run on the unstripped image so function names are
 # available; Release/MinSizeRel are stripped afterwards (replaces the old -s link flag).
 add_custom_command(TARGET test POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DOBJDUMP=${CMAKE_OBJDUMP} -DNM=${CMAKE_NM}
+                -DWIN95_EXPORTS=${WIN95_EXPORTS}
                 -DEXE=$<TARGET_FILE:test> -P ${CMAKE_SOURCE_DIR}/cmake/check-p5.cmake
         VERBATIM)
 if(CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")

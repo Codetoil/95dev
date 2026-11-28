@@ -91,11 +91,36 @@ rsync -a --exclude /toolchain/sysroot --exclude 'cmake-build-*' <repo>/ <user>@<
 - `-DWIN95_SYSROOT=<dir>`: use a sysroot somewhere else.
 - `-DWIN95_SYSROOT=OFF`: force the distro fallback even if a sysroot exists.
 
+## Post-build guard (`cmake/check-p5.cmake`)
+
+Each project runs it on the unstripped image. It fails the build if the image:
+
+- contains P6-only instructions (CMOVcc, FCMOVcc, FCOMI/FUCOMI, SYSENTER, RDPMC). `UD2` is not
+  flagged: GCC emits it only to raise #UD on purpose (`__builtin_trap`, unreachable paths),
+  and on a P5 `0F 0B` is an undefined opcode that raises the same #UD;
+- has a non-empty runtime pseudo-relocation list. That runs the CRT's CMOV, and it usually
+  means a function was auto-imported as data; the message names the symbols;
+- imports from a DLL outside `ALLOWED_DLLS`, or from `msvcrt.dll` at all. That one usually
+  means the sysroot flags were lost: `-DCMAKE_C_FLAGS=...` on the command line replaces the
+  toolchain's `CMAKE_C_FLAGS_INIT`, which carries them. Pass extra flags through `CFLAGS=...`
+  or target options instead;
+- imports a function that the real Windows 95 DLL does not export. This check runs only if
+  `WIN95_EXPORTS` (default `<repo>/toolchain/win95-exports`) holds export lists. Make them once
+  from the DLLs of a Windows 95 install, e.g. copied out of the 86Box disk image:
+
+  ```sh
+  <repo>/toolchain/dump-exports.sh <repo>/toolchain/win95-exports \
+      <win95>/WINDOWS/SYSTEM/{KERNEL32,USER32,GDI32,ADVAPI32,WINMM,CRTDLL,DDRAW,DSOUND,DINPUT}.DLL
+  ```
+
+  The lists hold export names only, so they are the same on every host and can be committed.
+
 ## What it does not cover
 
 - **libgcc.** libgcc is part of GCC, not mingw-w64, so it is still the distro's i686 build.
   `__fixdfdi`, `__fixsfdi`, `__fixunsdfsi`/`__fixunssfsi` (casts from float/double to
-  `long long`/`unsigned`) and `__powidf2` contain CMOV. Rebuilding GCC with
+  `long long`/`unsigned`), `__powidf2` and `__powisf2` (`pow` with an integer exponent, double
+  and float) contain CMOV; `__powisf2` also contains FCMOV. Rebuilding GCC with
   `--with-arch=pentium` is the only full fix. Until then, each project's `cmake/check-p5.cmake`
   post-build guard fails the build if any of these is linked in. Keep that guard.
 - **C++.** Statically linked libstdc++ doesn't link against CRTDLL with or without the

@@ -29,6 +29,10 @@ cmake_host_system_information(RESULT WIN95_HOST QUERY HOSTNAME)
 get_filename_component(WIN95_REPO "${CMAKE_CURRENT_LIST_DIR}/.." REALPATH)
 set(WIN95_SYSROOT "${WIN95_REPO}/toolchain/sysroot/${WIN95_HOST}" CACHE PATH
         "Per-host P5-safe mingw-w64 sysroot (from build-sysroot.sh); OFF = use distro mingw-w64")
+# Export lists of the real Windows 95 DLLs (from toolchain/dump-exports.sh) for the check-p5
+# import check. Optional: if the directory is missing, only the DLL allowlist is checked.
+set(WIN95_EXPORTS "${WIN95_REPO}/toolchain/win95-exports" CACHE PATH
+        "Directory of <dll>.txt Windows 95 export lists for check-p5 (toolchain/dump-exports.sh)")
 
 # Default system include list of <compiler> with the distro mingw-w64 include dir swapped
 # for the sysroot's, as -nostdinc -isystem ... flags (keeps GCC/libstdc++ dirs in order).
