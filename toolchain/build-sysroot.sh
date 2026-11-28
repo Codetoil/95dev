@@ -81,6 +81,16 @@ mkdir -p "$BUILD/p5math" && cd "$BUILD/p5math"
     -c "$REPO/toolchain/p5math.c" -o p5math.o
 "$TARGET-ar" rs "$PREFIX/lib/libmingwex.a" p5math.o
 
+# libgcc: copy the host GCC's libgcc.a into the sysroot (the toolchain's -B<sysroot>/lib/ makes
+# GCC link this copy) and replace the members that contain CMOV with P5 builds (p5libgcc.c).
+P5_LIBGCC_MEMBERS="_powisf2 _powidf2 _powixf2"
+echo "== +   libgcc.a with P5 members: $P5_LIBGCC_MEMBERS"
+cp "$("$TARGET-gcc" -print-libgcc-file-name)" "$PREFIX/lib/libgcc.a"
+for m in $P5_LIBGCC_MEMBERS; do
+    "$TARGET-gcc" $P5 -fno-builtin -DL$m -c "$REPO/toolchain/p5libgcc.c" -o "$m.o"
+    "$TARGET-ar" rs "$PREFIX/lib/libgcc.a" "$m.o"
+done
+
 if [ "${WITH_WINPTHREADS:-0}" = 1 ]; then
     echo "== +   winpthreads (static)"
     mkdir -p "$BUILD/winpthreads" && cd "$BUILD/winpthreads"
@@ -102,6 +112,17 @@ for f in "$PREFIX"/lib/crt2.o "$PREFIX"/lib/dllcrt2.o "$PREFIX"/lib/libcrtdll.a 
     printf '   %-20s %s\n' "$(basename "$f")" "$n"
     [ "$n" = 0 ] || bad=1
 done
+# libgcc: the replaced members must be clean; list the members that still are not (informational:
+# check-p5 fails any image that links one of them).
+lg=$("$TARGET-objdump" -d "$PREFIX/lib/libgcc.a" 2>/dev/null)
+for m in $P5_LIBGCC_MEMBERS; do
+    n=$(awk -v m="$m.o:" '$1 == m {on=1; next} /file format/ {on=0} on' <<<"$lg" | grep -cE "$P6" || true)
+    printf '   %-20s %s\n' "libgcc.a($m.o)" "$n"
+    [ "$n" = 0 ] || bad=1
+done
+still=$(awk '/file format/ {f=$1} /[ \t](cmov|fcmov|fcomi|fucomi|sysenter|rdpmc)/ {print f}' <<<"$lg" | sort -u | tr -d ':' | tr '\n' ' ')
+[ -z "$still" ] || { echo "   libgcc.a members still P6-only (check-p5 fails any image that links one):"
+                    fold -s -w 92 <<<"$still" | sed 's/^/      /'; }
 # Every CRTDLL function exported only as DATA needs code from somewhere in the sysroot, or
 # calls to it link as auto-imported data (see p5math.c).
 # (nm output captured first: with pipefail, `nm | grep -q` fails when grep exits early.)

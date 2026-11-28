@@ -56,6 +56,8 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
    - Builds out-of-tree in `<mingw-w64 source>/build-<hostname>/`, so hosts sharing one source tree
      don't collide. It logs to `configure.log`/`make.log` in each step's directory.
    - Wipes and reinstalls `<repo>/toolchain/sysroot/<hostname>/`.
+   - Copies the host GCC's `libgcc.a` into the sysroot and swaps in P5 builds of the
+     `__powi*f2` helpers (see "What it does not cover").
    - Adds `toolchain/p5math.c` (`asin`, `atan`) to the sysroot's `libmingwex.a`. mingw-w64's
      `crtdll.def` exports `asin`, `atan`, `atan2`, `cos`, `exp`, `fabs` and `ldexp` only as
      `DATA`, and nothing in mingw-w64 supplies code for `asin` or `atan`. Without it, a call
@@ -118,11 +120,14 @@ Each project runs it on the unstripped image. It fails the build if the image:
 ## What it does not cover
 
 - **libgcc.** libgcc is part of GCC, not mingw-w64, so it is still the distro's i686 build.
-  `__fixdfdi`, `__fixsfdi`, `__fixunsdfsi`/`__fixunssfsi` (casts from float/double to
-  `long long`/`unsigned`), `__powidf2` and `__powisf2` (`pow` with an integer exponent, double
-  and float) contain CMOV; `__powisf2` also contains FCMOV. Rebuilding GCC with
-  `--with-arch=pentium` is the only full fix. Until then, each project's `cmake/check-p5.cmake`
-  post-build guard fails the build if any of these is linked in. Keep that guard.
+  The script copies it into the sysroot (the toolchain's `-B<sysroot>/lib/` makes GCC link
+  that copy) and replaces the `__powisf2`, `__powidf2` and `__powixf2` members (`pow` with an
+  integer exponent) with P5 builds of `toolchain/p5libgcc.c`. The other members that contain
+  CMOV are still the distro's, and the script lists them. The ones a C program is likely to
+  hit are `__fixdfdi`, `__fixsfdi` and `__fixunsdfsi`/`__fixunssfsi` (casts from float/double
+  to `long long`/`unsigned`). Rebuilding GCC with `--with-arch=pentium` is the only full fix.
+  Until then, each project's `cmake/check-p5.cmake` post-build guard fails the build if any
+  of these is linked in. Keep that guard.
 - **C++.** Statically linked libstdc++ doesn't link against CRTDLL with or without the
   sysroot: `random.o` imports `rand_s`, which only msvcrt.dll has, and it gets pulled in even
   for trivial programs. The projects are C, so this hasn't mattered yet.
