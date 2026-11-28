@@ -30,6 +30,8 @@ PREFIX="$REPO/toolchain/sysroot/$HOST_NAME"
 [ -f "$SRC/mingw-w64-crt/configure" ] || die "$SRC does not look like a mingw-w64 source tree"
 command -v "$TARGET-gcc" >/dev/null     || die "$TARGET-gcc not found (install the i686 win32-threads mingw-w64 cross compiler)"
 command -v "$TARGET-objdump" >/dev/null || die "$TARGET-objdump not found (install binutils-mingw-w64-i686)"
+command -v "$TARGET-ar" >/dev/null      || die "$TARGET-ar not found (install binutils-mingw-w64-i686)"
+command -v "$TARGET-nm" >/dev/null      || die "$TARGET-nm not found (install binutils-mingw-w64-i686)"
 command -v make >/dev/null              || die "make not found"
 
 echo "host:     $HOST_NAME ($TARGET-gcc $($TARGET-gcc -dumpversion))"
@@ -71,6 +73,14 @@ mkdir -p "$BUILD/crt" && cd "$BUILD/crt"
 make -j"$JOBS" > make.log
 make install > install.log
 
+# asin/atan: CRTDLL exports them only as DATA and mingw-w64 supplies no code (see p5math.c).
+echo "== +   p5math (asin, atan) -> libmingwex.a"
+mkdir -p "$BUILD/p5math" && cd "$BUILD/p5math"
+"$TARGET-gcc" $P5 -fno-builtin -nostdinc \
+    -isystem "$("$TARGET-gcc" -print-file-name=include)" -isystem "$PREFIX/include" \
+    -c "$REPO/toolchain/p5math.c" -o p5math.o
+"$TARGET-ar" rs "$PREFIX/lib/libmingwex.a" p5math.o
+
 if [ "${WITH_WINPTHREADS:-0}" = 1 ]; then
     echo "== +   winpthreads (static)"
     mkdir -p "$BUILD/winpthreads" && cd "$BUILD/winpthreads"
@@ -91,6 +101,17 @@ for f in "$PREFIX"/lib/crt2.o "$PREFIX"/lib/dllcrt2.o "$PREFIX"/lib/libcrtdll.a 
     n=$("$TARGET-objdump" -d "$f" 2>/dev/null | grep -cE "$P6" || true)
     printf '   %-20s %s\n' "$(basename "$f")" "$n"
     [ "$n" = 0 ] || bad=1
+done
+# Every CRTDLL function exported only as DATA needs code from somewhere in the sysroot, or
+# calls to it link as auto-imported data (see p5math.c).
+# (nm output captured first: with pipefail, `nm | grep -q` fails when grep exits early.)
+defined=$("$TARGET-nm" "$PREFIX"/lib/libmingwex.a "$PREFIX"/lib/libcrtdll.a 2>/dev/null)
+for fn in asin atan atan2 cos exp fabs ldexp; do
+    if grep -qE " T _$fn\$" <<<"$defined"; then
+        printf '   %-20s code present\n' "$fn()"
+    else
+        printf '   %-20s NO CODE (would link as DATA import)\n' "$fn()"; bad=1
+    fi
 done
 grep -q '__MSVCRT_VERSION__ 0x00' "$PREFIX/include/_mingw.h" \
     && echo "   _mingw.h: default __MSVCRT_VERSION__ is 0x00 (crtdll)" \

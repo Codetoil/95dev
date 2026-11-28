@@ -56,8 +56,14 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
    - Builds out-of-tree in `<mingw-w64 source>/build-<hostname>/`, so hosts sharing one source tree
      don't collide. It logs to `configure.log`/`make.log` in each step's directory.
    - Wipes and reinstalls `<repo>/toolchain/sysroot/<hostname>/`.
-   - Verifies the result: the installed CRT objects must contain no P6-only instructions, and
-     the headers must default to CRTDLL. It exits non-zero if either check fails.
+   - Adds `toolchain/p5math.c` (`asin`, `atan`) to the sysroot's `libmingwex.a`. mingw-w64's
+     `crtdll.def` exports `asin`, `atan`, `atan2`, `cos`, `exp`, `fabs` and `ldexp` only as
+     `DATA`, and nothing in mingw-w64 supplies code for `asin` or `atan`. Without it, a call
+     to either links as an auto-imported data reference. The call then jumps into the import
+     table, and fixing up that reference at startup runs a CMOV in the CRT.
+   - Verifies the result: the installed CRT objects must contain no P6-only instructions,
+     every `DATA`-only CRTDLL math function must have code in the sysroot, and the headers must
+     default to CRTDLL. It exits non-zero if any check fails.
 
 4. **Reconfigure projects** so CMake picks up the sysroot (the toolchain file is only read at
    configure time):
