@@ -1,30 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
 project(directxTest C)
 
-# 2. Add compiler-specific flags to break or disable post-1997 features
-if(MSVC)
-    target_compile_options(directxTest PRIVATE
-        /Za       # Disable Microsoft extensions (enforce strict ANSI C++)
-        /W4       # Set high warning level to catch compliance deviations
-    )
-
-    # Optional: Force the __cplusplus macro to report standard compliance
-    # (Though MSVC will report 199711L for C++98, which is slightly newer than VC5)
-    target_compile_options(directxTest PRIVATE /Zc:__cplusplus)
-
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(directxTest PRIVATE
-        -pedantic-errors # Treat language deviations as hard errors
-        -Wold-style-cast # Force errors on modern casting style if preferred
-    )
-endif()
-
 add_executable(directxTest main.c)
 set_target_properties(directxTest PROPERTIES
         C_STANDARD 90
         C_STANDARD_REQUIRED ON
         C_EXTENSIONS OFF
 )
+
+# Strict C90: language deviations are hard errors. (The C++-only options the old block named,
+# -Wold-style-cast and /Zc:__cplusplus, do not apply to a C project.)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+    target_compile_options(directxTest PRIVATE -pedantic-errors)
+elseif(MSVC)
+    target_compile_options(directxTest PRIVATE /Za /W4)   # no Microsoft extensions; high warning level
+endif()
 
 # Pentium (P54C) codegen; Win95-era API surface in the headers.
 target_compile_options(directxTest PRIVATE -march=pentium -mtune=pentium)
@@ -39,7 +29,9 @@ target_compile_definitions(directxTest PRIVATE __USE_MINGW_ANSI_STDIO=0)
 # it is searched before the toolchain's own headers. The *_VERSION macros select the DX5
 # struct layouts (DDCAPS, DSBUFFERDESC, DIDEVCAPS, D3DDEVICEDESC, ...) - the DX5 runtime
 # rejects the larger DX6+/DX7+ dwSize values, and DirectInputCreate rejects version > 0x0500.
-target_include_directories(directxTest BEFORE PRIVATE ${CMAKE_SOURCE_DIR}/include)
+# SYSTEM: the Wine-derived headers are not C90-clean (unnamed unions etc.); -pedantic-errors
+# applies to our sources only, as it already does for the toolchain's own headers.
+target_include_directories(directxTest SYSTEM BEFORE PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_definitions(directxTest PRIVATE
         DIRECTDRAW_VERSION=0x0500
         DIRECT3D_VERSION=0x0500

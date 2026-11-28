@@ -2,8 +2,9 @@
 #include <math.h>
 
 int main(void) {
+    volatile double x = 3.0;   /* C90: declarations before statements */
+
     printf("Hello, World!\n");
-    volatile double x = 3.0;
     printf("%f\n", sqrt(x));
     return 0;
 }
