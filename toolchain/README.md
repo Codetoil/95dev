@@ -12,19 +12,19 @@ the repository (`<repo>` below is wherever it's checked out; it need not
 be in your home directory):
 
 ```
-<repo>/sysroot/<hostname>/include   mingw-w64 headers (__MSVCRT_VERSION__ = 0x00, CRTDLL)
-<repo>/sysroot/<hostname>/lib       crt2.o, libcrtdll.a (= libmsvcrt.a), libmingwex.a, import libs
+<repo>/toolchain/sysroot/<hostname>/include   mingw-w64 headers (__MSVCRT_VERSION__ = 0x00, CRTDLL)
+<repo>/toolchain/sysroot/<hostname>/lib       crt2.o, libcrtdll.a (= libmsvcrt.a), libmingwex.a, import libs
 ```
 
-The script finds `<repo>` from its own location (`toolchain/..`), and each project's
-`win95-toolchain.cmake` finds it as the project's parent directory, then looks up
-`<repo>/sysroot/<hostname>` (hostname as
-reported by CMake, which matches `hostname`). If that sysroot is present, the toolchain uses it.
+The script finds `<repo>` from its own location (`toolchain/..`), so it can be run from any
+directory. Each project's `win95-toolchain.cmake` finds it as the project's parent directory,
+then looks up `<repo>/toolchain/sysroot/<hostname>` (hostname as reported by CMake, which
+matches `hostname`). If that sysroot is present, the toolchain uses it.
 If it is missing, the toolchain falls back to the distro mingw-w64 with the old CRTDLL specs
 patch, and configure prints which one it picked:
 
 ```
--- win95: using per-host sysroot <repo>/sysroot/<hostname>
+-- win95: using per-host sysroot <repo>/toolchain/sysroot/<hostname>
 -- win95: no sysroot at ...; using distro mingw-w64 + CRTDLL specs (run <repo>/toolchain/build-sysroot.sh ...)
 ```
 
@@ -55,7 +55,7 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
      configure blocks out-of-tree builds).
    - Builds out-of-tree in `<mingw-w64 source>/build-<hostname>/`, so hosts sharing one source tree
      don't collide. It logs to `configure.log`/`make.log` in each step's directory.
-   - Wipes and reinstalls `<repo>/sysroot/<hostname>/`.
+   - Wipes and reinstalls `<repo>/toolchain/sysroot/<hostname>/`.
    - Verifies the result: the installed CRT objects must contain no P6-only instructions, and
      the headers must default to CRTDLL. It exits non-zero if either check fails.
 
@@ -69,15 +69,15 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
 ### Multiple hosts
 
 Each machine has its own checkout of this repository, at whatever path suits it. Its
-`.gitignore` excludes `sysroot` and `cmake-build-*/`: both are per-host build output (absolute
-paths, host-specific CMake caches, CRTs matched to that host's GCC) and must not be shared.
+`.gitignore` excludes `toolchain/sysroot/` and `cmake-build-*/`: both are per-host build output
+(absolute paths, host-specific CMake caches, CRTs matched to that host's GCC) and must not be shared.
 On each host, check out the repository, clone mingw-w64 (step 2), build the sysroot (step 3),
 and configure the projects there (step 4).
 
 If you copy instead of using git, leave the same directories out:
 
 ```sh
-rsync -a --exclude /sysroot --exclude 'cmake-build-*' <repo>/ <user>@<host>:<dest>/
+rsync -a --exclude /toolchain/sysroot --exclude 'cmake-build-*' <repo>/ <user>@<host>:<dest>/
 ```
 
 ## Options

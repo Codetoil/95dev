@@ -2,9 +2,9 @@
 # Build a Pentium (P5)-safe mingw-w64 headers + CRT sysroot for THIS host.
 #
 # The CRT must match the host's own i686-w64-mingw32-gcc, so every machine builds its own copy
-# into <repo>/toolchain/sysroot/<hostname>/, where <repo> is the directory above this script (wherever
-# the repository is checked out). win95-toolchain.cmake picks that directory up automatically
-# (matched by hostname) and falls back to the distro's mingw-w64 when it is missing.
+# into <repo>/toolchain/sysroot/<hostname>/, where <repo> is the parent of this script's directory
+# (wherever the repository is checked out, whatever the current directory is).
+# win95-toolchain.cmake picks that directory up automatically (matched by hostname) and falls back to the distro's mingw-w64 when it is missing.
 #
 # usage: build-sysroot.sh <mingw-w64-source-dir>
 # env:   JOBS=<n>          parallel make jobs (default: nproc)
@@ -14,14 +14,18 @@ set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: $(basename "$0") <mingw-w64-source-dir>" >&2; exit 2; }
 SRC=$(realpath "$1")
 HOST_NAME=$(hostname)                      # must match CMake's cmake_host_system_information(HOSTNAME)
-REPO=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
-PREFIX="$REPO/toolchain/sysroot/$HOST_NAME"
 BUILD="$SRC/build-$HOST_NAME"              # per-host out-of-tree build dir
 TARGET=i686-w64-mingw32
 JOBS=${JOBS:-$(nproc)}
 P5="-O2 -march=pentium -mtune=pentium"
 
 die() { echo "build-sysroot: $*" >&2; exit 1; }
+
+# From the script's own location, not the current directory: `git rev-parse` would pick up
+# whatever repository (or none) the caller is standing in.
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+[ -f "$REPO/toolchain/build-sysroot.sh" ] || die "cannot locate the repository from $0"
+PREFIX="$REPO/toolchain/sysroot/$HOST_NAME"
 
 [ -f "$SRC/mingw-w64-crt/configure" ] || die "$SRC does not look like a mingw-w64 source tree"
 command -v "$TARGET-gcc" >/dev/null     || die "$TARGET-gcc not found (install the i686 win32-threads mingw-w64 cross compiler)"
