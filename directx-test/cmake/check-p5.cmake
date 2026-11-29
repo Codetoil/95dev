@@ -96,6 +96,7 @@ set(dll "")
 set(nimports 0)
 set(ndlls 0)
 foreach(l IN LISTS hlines)
+    set(fname "")
     # GNU objdump indents with a tab, llvm-objdump with spaces.
     if(l MATCHES "^[ \t]+DLL Name: (.+)$")
         math(EXPR ndlls "${ndlls} + 1")
@@ -111,17 +112,26 @@ foreach(l IN LISTS hlines)
             set(exports_file "${WIN95_EXPORTS}/${dll}.txt")
             file(STRINGS "${exports_file}" exports)
         endif()
-    # Import lines: GNU "\t<vma>\t  <hint>  <name>", llvm-objdump "      <hint>  <name>".
-    elseif(dll AND l MATCHES "^[ \t]+([0-9a-f]+\t)? *[0-9]+ +([^ \t]+)$")
-        set(fname "${CMAKE_MATCH_2}")
-        math(EXPR nimports "${nimports} + 1")
-        if(exports_file AND NOT fname IN_LIST exports)
-            list(APPEND bad "  ${dll}!${fname} is not exported by the Windows 95 ${dll} (${exports_file})")
-        endif()
+    # Import lines, one layout per objdump flavour (ordinal-only imports have no name and are skipped):
+    #   GNU objdump up to 2.45:  "\t<vma>\t  <hint>  <name>"
+    #   GNU objdump 2.45.90+:    "\t<vma>  <ordinal|<none>>  <hint, hex>  <name>"
+    #   llvm-objdump:            "      <hint>  <name>"
+    elseif(dll AND l MATCHES "^\t[0-9a-f]+\t +[0-9]+ +([^ \t]+)$")
+        set(fname "${CMAKE_MATCH_1}")
+    elseif(dll AND l MATCHES "^\t[0-9a-f]+ +[^ \t]+ +[0-9a-f]+ +([^ \t<][^ \t]*)$")
+        set(fname "${CMAKE_MATCH_1}")
+    elseif(dll AND l MATCHES "^ +[0-9]+ +([^ \t]+)$")
+        set(fname "${CMAKE_MATCH_1}")
     elseif(l MATCHES "^$")
         # a blank line ends the import list of the current DLL
         set(dll "")
         set(exports_file "")
+    endif()
+    if(fname)
+        math(EXPR nimports "${nimports} + 1")
+        if(exports_file AND NOT fname IN_LIST exports)
+            list(APPEND bad "  ${dll}!${fname} is not exported by the Windows 95 ${dll} (${exports_file})")
+        endif()
     endif()
 endforeach()
 
