@@ -2,9 +2,9 @@
 # Build a Pentium (P5)-safe mingw-w64 headers + CRT sysroot for THIS host.
 #
 # The CRT must match the host's own i686-w64-mingw32-gcc, so every machine builds its own copy
-# into <repo>/toolchain/sysroot/<hostname>/, where <repo> is the directory above this script (wherever
-# the repository is checked out). win95-toolchain.cmake picks that directory up automatically
-# (matched by hostname) and falls back to the distro's mingw-w64 when it is missing.
+# into <repo>/toolchain/sysroot/<hostname>/, where <repo> is the parent of this script's directory
+# (wherever the repository is checked out, whatever the current directory is).
+# win95-toolchain.cmake picks that directory up automatically (matched by hostname) and falls back to the distro's mingw-w64 when it is missing.
 #
 # usage: build-sysroot.sh <mingw-w64-source-dir>
 # env:   JOBS=<n>          parallel make jobs (default: nproc)
@@ -14,8 +14,6 @@ set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: $(basename "$0") <mingw-w64-source-dir>" >&2; exit 2; }
 SRC=$(realpath "$1")
 HOST_NAME=$(hostname)                      # must match CMake's cmake_host_system_information(HOSTNAME)
-REPO=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
-PREFIX="$REPO/toolchain/sysroot/$HOST_NAME"
 BUILD="$SRC/build-$HOST_NAME"              # per-host out-of-tree build dir
 TARGET=i686-w64-mingw32
 JOBS=${JOBS:-$(nproc)}
@@ -23,9 +21,17 @@ P5="-O2 -march=pentium -mtune=pentium"
 
 die() { echo "build-sysroot: $*" >&2; exit 1; }
 
+# From the script's own location, not the current directory: `git rev-parse` would pick up
+# whatever repository (or none) the caller is standing in.
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+[ -f "$REPO/toolchain/build-sysroot.sh" ] || die "cannot locate the repository from $0"
+PREFIX="$REPO/toolchain/sysroot/$HOST_NAME"
+
 [ -f "$SRC/mingw-w64-crt/configure" ] || die "$SRC does not look like a mingw-w64 source tree"
 command -v "$TARGET-gcc" >/dev/null     || die "$TARGET-gcc not found (install the i686 win32-threads mingw-w64 cross compiler)"
 command -v "$TARGET-objdump" >/dev/null || die "$TARGET-objdump not found (install binutils-mingw-w64-i686)"
+command -v "$TARGET-ar" >/dev/null      || die "$TARGET-ar not found (install binutils-mingw-w64-i686)"
+command -v "$TARGET-nm" >/dev/null      || die "$TARGET-nm not found (install binutils-mingw-w64-i686)"
 command -v make >/dev/null              || die "make not found"
 
 echo "host:     $HOST_NAME ($TARGET-gcc $($TARGET-gcc -dumpversion))"
@@ -67,6 +73,24 @@ mkdir -p "$BUILD/crt" && cd "$BUILD/crt"
 make -j"$JOBS" > make.log
 make install > install.log
 
+# asin/atan: CRTDLL exports them only as DATA and mingw-w64 supplies no code (see p5math.c).
+echo "== +   p5math (asin, atan) -> libmingwex.a"
+mkdir -p "$BUILD/p5math" && cd "$BUILD/p5math"
+"$TARGET-gcc" $P5 -fno-builtin -nostdinc \
+    -isystem "$("$TARGET-gcc" -print-file-name=include)" -isystem "$PREFIX/include" \
+    -c "$REPO/toolchain/p5math.c" -o p5math.o
+"$TARGET-ar" rs "$PREFIX/lib/libmingwex.a" p5math.o
+
+# libgcc: copy the host GCC's libgcc.a into the sysroot (the toolchain's -B<sysroot>/lib/ makes
+# GCC link this copy) and replace the members that contain CMOV with P5 builds (p5libgcc.c).
+P5_LIBGCC_MEMBERS="_powisf2 _powidf2 _powixf2"
+echo "== +   libgcc.a with P5 members: $P5_LIBGCC_MEMBERS"
+cp "$("$TARGET-gcc" -print-libgcc-file-name)" "$PREFIX/lib/libgcc.a"
+for m in $P5_LIBGCC_MEMBERS; do
+    "$TARGET-gcc" $P5 -fno-builtin -DL$m -c "$REPO/toolchain/p5libgcc.c" -o "$m.o"
+    "$TARGET-ar" rs "$PREFIX/lib/libgcc.a" "$m.o"
+done
+
 if [ "${WITH_WINPTHREADS:-0}" = 1 ]; then
     echo "== +   winpthreads (static)"
     mkdir -p "$BUILD/winpthreads" && cd "$BUILD/winpthreads"
@@ -87,6 +111,28 @@ for f in "$PREFIX"/lib/crt2.o "$PREFIX"/lib/dllcrt2.o "$PREFIX"/lib/libcrtdll.a 
     n=$("$TARGET-objdump" -d "$f" 2>/dev/null | grep -cE "$P6" || true)
     printf '   %-20s %s\n' "$(basename "$f")" "$n"
     [ "$n" = 0 ] || bad=1
+done
+# libgcc: the replaced members must be clean; list the members that still are not (informational:
+# check-p5 fails any image that links one of them).
+lg=$("$TARGET-objdump" -d "$PREFIX/lib/libgcc.a" 2>/dev/null)
+for m in $P5_LIBGCC_MEMBERS; do
+    n=$(awk -v m="$m.o:" '$1 == m {on=1; next} /file format/ {on=0} on' <<<"$lg" | grep -cE "$P6" || true)
+    printf '   %-20s %s\n' "libgcc.a($m.o)" "$n"
+    [ "$n" = 0 ] || bad=1
+done
+still=$(awk '/file format/ {f=$1} /[ \t](cmov|fcmov|fcomi|fucomi|sysenter|rdpmc)/ {print f}' <<<"$lg" | sort -u | tr -d ':' | tr '\n' ' ')
+[ -z "$still" ] || { echo "   libgcc.a members still P6-only (check-p5 fails any image that links one):"
+                    fold -s -w 92 <<<"$still" | sed 's/^/      /'; }
+# Every CRTDLL function exported only as DATA needs code from somewhere in the sysroot, or
+# calls to it link as auto-imported data (see p5math.c).
+# (nm output captured first: with pipefail, `nm | grep -q` fails when grep exits early.)
+defined=$("$TARGET-nm" "$PREFIX"/lib/libmingwex.a "$PREFIX"/lib/libcrtdll.a 2>/dev/null)
+for fn in asin atan atan2 cos exp fabs ldexp; do
+    if grep -qE " T _$fn\$" <<<"$defined"; then
+        printf '   %-20s code present\n' "$fn()"
+    else
+        printf '   %-20s NO CODE (would link as DATA import)\n' "$fn()"; bad=1
+    fi
 done
 grep -q '__MSVCRT_VERSION__ 0x00' "$PREFIX/include/_mingw.h" \
     && echo "   _mingw.h: default __MSVCRT_VERSION__ is 0x00 (crtdll)" \

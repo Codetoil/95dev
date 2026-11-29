@@ -1,30 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
 project(test C)
 
-# 2. Add compiler-specific flags to break or disable post-1997 features
-if(MSVC)
-    target_compile_options(directxTest PRIVATE
-            /Za       # Disable Microsoft extensions (enforce strict ANSI C++)
-            /W4       # Set high warning level to catch compliance deviations
-    )
-
-    # Optional: Force the __cplusplus macro to report standard compliance
-    # (Though MSVC will report 199711L for C++98, which is slightly newer than VC5)
-    target_compile_options(directxTest PRIVATE /Zc:__cplusplus)
-
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(directxTest PRIVATE
-            -pedantic-errors # Treat language deviations as hard errors
-            -Wold-style-cast # Force errors on modern casting style if preferred
-    )
-endif()
-
 add_executable(test main.c)
 set_target_properties(test PROPERTIES
         C_STANDARD 90
         C_STANDARD_REQUIRED ON
         C_EXTENSIONS OFF
 )
+
+# Strict C90: language deviations are hard errors. (The C++-only options the old block named,
+# -Wold-style-cast and /Zc:__cplusplus, do not apply to a C project.)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+    target_compile_options(test PRIVATE -pedantic-errors)
+elseif(MSVC)
+    target_compile_options(test PRIVATE /Za /W4)   # no Microsoft extensions; high warning level
+endif()
 
 # Pentium (P54C) codegen; Win95-era API surface in the headers.
 target_compile_options(test PRIVATE -march=pentium -mtune=pentium)
@@ -41,10 +31,11 @@ target_link_options(test PRIVATE
         -Wl,--subsystem,console:4.0
         -Wl,--major-os-version,4 -Wl,--minor-os-version,0)
 
-# P5 guard (see cmake/check-p5.cmake), run on the unstripped image so function names are
+# P5 / Win95 guard (see cmake/check-p5.cmake: P6-only instructions, pseudo-relocations, imports), run on the unstripped image so function names are
 # available; Release/MinSizeRel are stripped afterwards (replaces the old -s link flag).
 add_custom_command(TARGET test POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DOBJDUMP=${CMAKE_OBJDUMP} -DNM=${CMAKE_NM}
+                -DWIN95_EXPORTS=${WIN95_EXPORTS}
                 -DEXE=$<TARGET_FILE:test> -P ${CMAKE_SOURCE_DIR}/cmake/check-p5.cmake
         VERBATIM)
 if(CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")

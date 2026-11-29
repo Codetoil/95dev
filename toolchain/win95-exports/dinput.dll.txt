@@ -1,0 +1,6 @@
+DirectInputCreateA
+DirectInputCreateW
+DllCanUnloadNow
+DllGetClassObject
+DllRegisterServer
+DllUnregisterServer
